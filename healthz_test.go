@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -16,19 +17,34 @@ func (m mockPinger) Ping(_ context.Context) error {
 	return m.err
 }
 func TestHealthz_DBHealthy(t *testing.T) {
-	handler := healthz(mockPinger{})
+	server := httptest.NewServer(healthz(mockPinger{}))
+	defer server.Close()
 
-	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
-	rec := httptest.NewRecorder()
+	resp, err := http.Get(server.URL)
+	if err != nil {
+		t.Fatalf("request failed: %v", err)
+	}
+	defer resp.Body.Close()
 
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
 	}
 
-	if got := rec.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
-		t.Errorf("unexpected Content-Type: %s", got)
+	expectedContentType := "application/json; charset=utf-8"
+
+	if got := resp.Header.Get("Content-Type"); got != expectedContentType {
+		t.Errorf("expected Content-Type %q, got %q", expectedContentType, got)
+	}
+
+	expectedBody := `{"status":"ok"}`
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("failed to read response body: %v", err)
+	}
+
+	if string(body) != expectedBody {
+		t.Errorf("expected body %q, got %q", expectedBody, string(body))
 	}
 }
 
