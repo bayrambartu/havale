@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"time"
 
@@ -12,29 +12,37 @@ import (
 
 func main() {
 	dsn := os.Getenv("DATABASE_URL")
-	fmt.Println(dsn)
 	if dsn == "" {
 		dsn = "postgres://hvlpg:hvlpg@localhost:5434/mydb?sslmode=disable"
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
 		log.Fatalf("havuz oluşturulamadı: %v", err)
 	}
 	defer pool.Close()
 
-	if err := pool.Ping(ctx); err != nil {
-		log.Fatalf("veritabanına bağlanılamadı: %v", err)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", healthz(pool))
 
+	log.Println("sunucu :8080 portunda çalışıyor")
+	log.Fatal(http.ListenAndServe(":8080", mux))
+}
+
+type pinger interface {
+	Ping(ctx context.Context) error
+}
+
+func healthz(db pinger) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+
+		if err := db.Ping(ctx); err != nil {
+			log.Printf("healthz: %v", err)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
 	}
-	var version string
-	if err := pool.QueryRow(ctx, "SELECT version()").Scan(&version); err != nil {
-		log.Fatalf("sorgu hatası: %v", err)
-	}
-
-	fmt.Println("Bağlantı başarılı:", version)
-
 }
