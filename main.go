@@ -13,7 +13,7 @@ import (
 func main() {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		dsn = "postgres://hvlpg:hvlpg@localhost:5434/mydb?sslmode=disable"
+		log.Fatal("DATABASE_URL environment variable is not set")
 	}
 
 	pool, err := pgxpool.New(context.Background(), dsn)
@@ -22,8 +22,7 @@ func main() {
 	}
 	defer pool.Close()
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", healthz(pool))
+	mux := newMux(pool)
 
 	log.Println("sunucu :8080 portunda çalışıyor")
 	log.Fatal(http.ListenAndServe(":8080", mux))
@@ -38,11 +37,21 @@ func healthz(db pinger) http.HandlerFunc {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+
 		if err := db.Ping(ctx); err != nil {
 			log.Printf("healthz: %v", err)
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
+
 		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	}
+}
+
+func newMux(db pinger) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", healthz(db))
+	return mux
 }
